@@ -4,7 +4,7 @@
   const HISTORY_KEY = 'om_mobile_history_v2';
   const CLOUD_URL_KEY = 'om_mobile_cloud_url_v2';
 
-  let catalog = { items: [], packages: [], quotePrefix: 'QU-', updatedAt: null };
+  let catalog = { items: [], packages: [], trainingPresets: [], quotePrefix: 'QU-', updatedAt: null };
   let orderedGroups = [];
   let onlySelected = false;
   let searchQuery = '';
@@ -42,6 +42,7 @@
         quoteName: '',
         memo: ''
       },
+      // selections[code] = [{ state: 'NO'|'KEEP'|'YES', enabled: bool, brand, model, ctrl }, ...]
       selections: {},
       customItems: []
     };
@@ -74,7 +75,7 @@
     for (const item of (catalog.items || [])) {
       const gName = item.category || '其他項目';
       if (!seen.has(gName)) {
-        const g = { name: gName, id: 'grp_' + groups.length, items: [] };
+        const g = { name: gName, id: 'grp_' + groups.length, section: item.section || 'software', items: [] };
         seen.set(gName, g);
         groups.push(g);
       }
@@ -85,6 +86,22 @@
 
   function hasCatalogLoaded() {
     return Array.isArray(catalog.items) && catalog.items.length > 0;
+  }
+
+  function getUnitState(unit, item) {
+    if (unit && (unit.state === 'YES' || unit.state === 'KEEP' || unit.state === 'NO')) {
+      return unit.state;
+    }
+    if (unit && unit.enabled) {
+      return (item && item.onValue === 'KEEP') ? 'KEEP' : 'YES';
+    }
+    return 'NO';
+  }
+
+  function setUnitState(unit, st) {
+    const norm = (st === 'YES' || st === 'KEEP') ? st : 'NO';
+    unit.state = norm;
+    unit.enabled = (norm !== 'NO');
   }
 
   function saveCatalogStorage() {
@@ -106,7 +123,7 @@
       if (rawC) {
         const parsedC = JSON.parse(rawC);
         if (parsedC && Array.isArray(parsedC.items)) {
-          catalog = Object.assign({ items: [], packages: [], quotePrefix: 'QU-', updatedAt: null }, parsedC);
+          catalog = Object.assign({ items: [], packages: [], trainingPresets: [], quotePrefix: 'QU-', updatedAt: null }, parsedC);
           rebuildGroups();
         }
       }
@@ -151,6 +168,7 @@
             code: String(it.code).trim(),
             name: String(it.name).trim(),
             onValue: String(it.onValue || 'YES').toUpperCase() === 'KEEP' ? 'KEEP' : 'YES',
+            triState: Boolean(it.triState),
             category: String(it.category || '選配項目').trim(),
             section: String(it.section || 'software').toLowerCase() === 'service' ? 'service' : 'software',
             listPrice: Number(it.listPrice || it.subTotal || 0),
@@ -168,16 +186,18 @@
           codes: Array.isArray(p.codes) ? p.codes.map((c) => String(c).trim()).filter(Boolean) : []
         })) : [];
 
+        const normalizedTrainPresets = Array.isArray(obj.trainingPresets) ? obj.trainingPresets : [];
+
         catalog = {
           items: normalizedItems,
           packages: normalizedPkgs,
+          trainingPresets: normalizedTrainPresets,
           quotePrefix: obj.quotePrefix || 'QU-',
           updatedAt: obj.exportedAt || new Date().toISOString()
         };
         rebuildGroups();
         saveCatalogStorage();
 
-        // 若目前草稿單號仍是預設且沒打公司名，自動套用新前綴
         if (!draft.editingId && !draft.client.clientName && (!draft.client.quoteNo || draft.client.quoteNo.startsWith('QU-'))) {
           draft.client.quoteNo = defaultQuoteNo();
           saveDraftStorage();
@@ -191,7 +211,7 @@
         renderStreamAndSummary();
         renderCatalogStatus();
         switchView('viewQuote');
-        showToast(`✅ 已成功載入 ${normalizedItems.length} 項商品與 ${normalizedPkgs.length} 組快捷套餐！`);
+        showToast(`✅ 已載入 ${normalizedItems.length} 項商品與 ${normalizedPkgs.length} 組快捷套餐！`);
       } catch (err) {
         showToast('價目檔格式不符：' + err.message);
       }
@@ -222,20 +242,24 @@
 
   function ensureUnits(code) {
     if (!Array.isArray(draft.selections[code]) || draft.selections[code].length === 0) {
-      draft.selections[code] = [{ enabled: false, brand: '', model: '', ctrl: '' }];
+      draft.selections[code] = [{ state: 'NO', enabled: false, brand: '', model: '', ctrl: '' }];
     }
     return draft.selections[code];
   }
 
-  function getEnabledUnits(code) {
-    const arr = draft.selections[code];
-    return Array.isArray(arr) ? arr.filter((u) => u.enabled) : [];
+  function findItemByCode(codeUpper) {
+    return (catalog.items || []).find((it) => it.code.toUpperCase() === codeUpper);
+  }
+
+  function getActiveUnits(item) {
+    const arr = draft.selections[item.code];
+    return Array.isArray(arr) ? arr.filter((u) => getUnitState(u, item) !== 'NO') : [];
   }
 
   function resetAllToNo(silent) {
     for (const item of catalog.items) {
       const arr = ensureUnits(item.code);
-      arr.forEach((u) => { u.enabled = false; });
+      arr.forEach((u) => setUnitState(u, 'NO'));
     }
     saveDraftStorage();
     renderStreamAndSummary();
@@ -246,21 +270,60 @@
     if (pkg.mode === 'replace') {
       for (const item of catalog.items) {
         const arr = ensureUnits(item.code);
-        arr.forEach((u) => { u.enabled = false; });
+        arr.forEach((u) => setUnitState(u, 'NO'));
       }
     }
-    const set = new Set(pkg.codes.map((c) => c.toUpperCase()));
+    // 支援 "code" 或 "code:KEEP" / "code:YES"
+    const ruleMap = new Map();
+    for (const raw of (pkg.codes || [])) {
+      const parts = String(raw).split(':');
+      const codeUp = parts[0].trim().toUpperCase();
+      const explicit = parts.length > 1 ? parts[1].trim().toUpperCase() : '';
+      if (codeUp) ruleMap.set(codeUp, explicit);
+    }
+
     let hit = 0;
     for (const item of catalog.items) {
-      if (set.has(item.code.toUpperCase())) {
+      const u = item.code.toUpperCase();
+      if (ruleMap.has(u)) {
+        const exp = ruleMap.get(u);
+        const targetSt = (exp === 'YES' || exp === 'KEEP') ? exp : item.onValue;
         const arr = ensureUnits(item.code);
-        arr[0].enabled = true;
+        setUnitState(arr[0], targetSt);
         hit++;
       }
     }
     saveDraftStorage();
     renderStreamAndSummary();
-    showToast(`已套用【${pkg.name}】（共開啟 ${hit} 項）`);
+    showToast(`已套用【${pkg.name}】（共設定 ${hit} 項）`);
+  }
+
+  // 通用規則引擎：由私密價目檔的 trainingPresets 驅動，公開程式碼零代號外洩
+  function applyTrainingPreset(preset) {
+    const applyStateByCode = (rawCode, st) => {
+      const it = findItemByCode(String(rawCode || '').trim().toUpperCase());
+      if (!it) return;
+      const arr = ensureUnits(it.code);
+      setUnitState(arr[0], st);
+    };
+
+    for (const c of (preset.setKeep || [])) applyStateByCode(c, 'KEEP');
+    for (const c of (preset.setYes || [])) applyStateByCode(c, 'YES');
+
+    if (preset.condCode) {
+      const reqList = Array.isArray(preset.condRequireAny) ? preset.condRequireAny : [];
+      const matched = reqList.some((rc) => {
+        const reqItem = findItemByCode(String(rc).trim().toUpperCase());
+        if (!reqItem) return false;
+        const units = ensureUnits(reqItem.code);
+        return units.some((u) => getUnitState(u, reqItem) === 'YES');
+      });
+      applyStateByCode(preset.condCode, matched ? 'YES' : 'KEEP');
+    }
+
+    saveDraftStorage();
+    renderStreamAndSummary();
+    showToast(`已切換【${preset.name}】`);
   }
 
   function computeTotals(targetDraft) {
@@ -271,22 +334,25 @@
       const arr = targetDraft.selections[item.code];
       if (!Array.isArray(arr)) continue;
       arr.forEach((u) => {
-        if (u.enabled) {
+        const st = getUnitState(u, item);
+        if (st !== 'NO') {
           count++;
+          const billPrice = (st === 'YES' && item.subTotal > 0) ? item.subTotal : 0;
           picked.push({
             code: item.code,
             name: item.name,
-            status: item.onValue,
+            status: st,
             section: item.section,
-            subTotal: item.subTotal,
+            subTotal: billPrice,
+            listPrice: item.subTotal,
             hasEquip: item.hasEquip,
             brand: (u.brand || '').trim(),
             model: (u.model || '').trim(),
             ctrl: (u.ctrl || '').trim()
           });
-          if (item.onValue === 'YES' && item.subTotal > 0) {
-            if (item.section === 'service') srv += item.subTotal;
-            else sw += item.subTotal;
+          if (billPrice > 0) {
+            if (item.section === 'service') srv += billPrice;
+            else sw += billPrice;
           }
         }
       });
@@ -372,8 +438,8 @@
 
     for (const grp of orderedGroups) {
       const visibleItems = grp.items.filter((item) => {
-        const enabledCnt = getEnabledUnits(item.code).length;
-        if (onlySelected && enabledCnt === 0) return false;
+        const activeCnt = getActiveUnits(item).length;
+        if (onlySelected && activeCnt === 0) return false;
         if (q) {
           const hay = `${item.name} ${item.code} ${item.category}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -385,7 +451,7 @@
       totalRendered += visibleItems.length;
 
       let grpSelected = 0;
-      for (const it of grp.items) grpSelected += getEnabledUnits(it.code).length;
+      for (const it of grp.items) grpSelected += getActiveUnits(it).length;
 
       const block = document.createElement('section');
       block.className = 'group-block';
@@ -399,117 +465,173 @@
       `;
       block.appendChild(head);
 
+      // 若為服務分組且價目檔提供教育訓練快速切換鈕，顯示 4 顆快捷切換鈕
+      if (grp.section === 'service' && Array.isArray(catalog.trainingPresets) && catalog.trainingPresets.length > 0 && !q) {
+        const bar = document.createElement('div');
+        bar.className = 'train-preset-bar';
+        bar.innerHTML = `<div class="train-preset-label">🎓 一鍵切換計價方案（YES＝計價、KEEP＝留表比價不計價、NO＝移除）</div>`;
+        const pGrid = document.createElement('div');
+        pGrid.className = 'train-preset-grid';
+        for (const tp of catalog.trainingPresets) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'train-preset-btn';
+          b.style.background = tp.color || '#0F3D5E';
+          b.innerHTML = `${escapeHtml(tp.name)}<span class="train-preset-sub">${escapeHtml(tp.desc || '')}</span>`;
+          b.addEventListener('click', () => applyTrainingPreset(tp));
+          pGrid.appendChild(b);
+        }
+        bar.appendChild(pGrid);
+        block.appendChild(bar);
+      }
+
       const itemsContainer = document.createElement('div');
       itemsContainer.className = 'group-items';
 
       for (const item of visibleItems) {
         const units = ensureUnits(item.code);
-        const enabledUnits = units.filter((u) => u.enabled);
-        const isOn = enabledUnits.length > 0;
+        const firstState = getUnitState(units[0], item);
+        const activeUnits = units.filter((u) => getUnitState(u, item) !== 'NO');
+        const isYes = units.some((u) => getUnitState(u, item) === 'YES');
+        const isKeep = !isYes && units.some((u) => getUnitState(u, item) === 'KEEP');
+        const isOn = isYes || isKeep;
 
         const row = document.createElement('div');
-        row.className = 'item-row' + (isOn ? (item.onValue === 'KEEP' ? ' on-keep' : ' on-yes') : '');
+        row.className = 'item-row' + (isYes ? ' on-yes' : (isKeep ? ' on-keep' : ''));
 
-        const main = document.createElement('div');
-        main.className = 'item-main';
+        if (item.triState) {
+          // 三態項目（NO / KEEP / YES）
+          const main = document.createElement('div');
+          main.className = 'item-main';
+          main.style.cursor = 'default';
 
-        const priceLabel = item.subTotal > 0
-          ? `${formatMoney(item.subTotal)}${enabledUnits.length > 1 ? ` ×${enabledUnits.length}` : ''}`
-          : (item.listPrice > 0 ? `參考 ${formatMoney(item.listPrice)}` : '標準項目');
+          const priceHtml = item.subTotal > 0
+            ? (firstState === 'YES'
+              ? `<strong style="color:#DC2626;">計價 ${formatMoney(item.subTotal)}</strong>`
+              : `<span class="muted">牌價 ${formatMoney(item.subTotal)}${firstState === 'KEEP' ? '（保留不計價）' : ''}</span>`)
+            : `<span class="muted">${firstState === 'NO' ? '移除標題' : '標題列'}</span>`;
 
-        main.innerHTML = `
-          <div class="chk-box">${isOn ? '✓' : ''}</div>
-          <div class="item-info">
-            <div class="item-name">${escapeHtml(item.name)}</div>
-            <div class="item-sub">
-              ${isOn ? `<span class="badge-state ${item.onValue === 'KEEP' ? 'badge-keep' : 'badge-yes'}">${item.onValue}${enabledUnits.length > 1 ? ` ×${enabledUnits.length}台` : ''}</span>` : ''}
-              ${item.hasEquip ? `<span class="badge-equip">可填廠牌／型號／控制器</span>` : ''}
+          main.innerHTML = `
+            <div class="item-info">
+              <div class="item-name">${escapeHtml(item.name)}</div>
+              <div class="item-sub">${priceHtml}</div>
             </div>
-          </div>
-          <div class="item-price">${priceLabel}</div>
-        `;
+          `;
 
-        main.addEventListener('click', () => {
-          if (isOn) units.forEach((u) => { u.enabled = false; });
-          else units[0].enabled = true;
-          saveDraftStorage();
-          renderStreamAndSummary();
-        });
+          const seg = document.createElement('div');
+          seg.className = 'tri-seg';
+          for (const opt of ['NO', 'KEEP', 'YES']) {
+            const tb = document.createElement('button');
+            tb.type = 'button';
+            tb.className = 'tri-btn' + (firstState === opt ? (' active-' + opt.toLowerCase()) : '');
+            tb.textContent = opt;
+            tb.addEventListener('click', () => {
+              setUnitState(units[0], opt);
+              saveDraftStorage();
+              renderStreamAndSummary();
+            });
+            seg.appendChild(tb);
+          }
+          main.appendChild(seg);
+          row.appendChild(main);
+        } else {
+          // 一般軟體項目（NO / YES 或 NO / KEEP，支援多台與機台輸入）
+          const main = document.createElement('div');
+          main.className = 'item-main';
 
-        row.appendChild(main);
+          const priceLabel = item.subTotal > 0
+            ? `${formatMoney(item.subTotal)}${activeUnits.length > 1 ? ` ×${activeUnits.length}` : ''}`
+            : (item.listPrice > 0 ? `參考 ${formatMoney(item.listPrice)}` : '標準項目');
 
-        if (isOn && item.onValue === 'YES') {
-          const panel = document.createElement('div');
-          panel.className = 'units-panel';
+          main.innerHTML = `
+            <div class="chk-box">${isOn ? '✓' : ''}</div>
+            <div class="item-info">
+              <div class="item-name">${escapeHtml(item.name)}</div>
+              <div class="item-sub">
+                ${isOn ? `<span class="badge-state ${isKeep ? 'badge-keep' : 'badge-yes'}">${isKeep ? 'KEEP' : 'YES'}${activeUnits.length > 1 ? ` ×${activeUnits.length}台` : ''}</span>` : ''}
+                ${item.hasEquip ? `<span class="badge-equip">可填廠牌／型號／控制器</span>` : ''}
+              </div>
+            </div>
+            <div class="item-price">${priceLabel}</div>
+          `;
 
-          units.forEach((u, idx) => {
-            if (!u.enabled && units.length > 1) return;
-            const uCard = document.createElement('div');
-            uCard.className = 'unit-card' + (item.hasEquip ? '' : ' simple-unit');
-
-            const uHead = document.createElement('div');
-            uHead.className = 'unit-head';
-            const titleStr = item.hasEquip ? `第 ${idx + 1} 台設備資訊` : `第 ${idx + 1} 筆（獨立計價列）`;
-            uHead.innerHTML = `<span>${titleStr}</span>`;
-
-            if (units.length > 1) {
-              const delBtn = document.createElement('button');
-              delBtn.type = 'button';
-              delBtn.className = 'btn-del-unit';
-              delBtn.textContent = '移除這台';
-              delBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                units.splice(idx, 1);
-                if (units.length === 0) units.push({ enabled: false, brand: '', model: '', ctrl: '' });
-                saveDraftStorage();
-                renderStreamAndSummary();
-              });
-              uHead.appendChild(delBtn);
-            }
-            uCard.appendChild(uHead);
-
-            if (item.hasEquip || units.length > 1) {
-              const eqGrid = document.createElement('div');
-              eqGrid.className = 'equip-grid';
-              const specs = [
-                ['brand', '設備廠牌'],
-                ['model', '機台型號'],
-                ['ctrl', '控制器']
-              ];
-              for (const [k, ph] of specs) {
-                const inp = document.createElement('input');
-                inp.type = 'text';
-                inp.placeholder = ph;
-                inp.value = u[k] || '';
-                inp.addEventListener('click', (e) => e.stopPropagation());
-                inp.addEventListener('input', (e) => {
-                  u[k] = e.target.value;
-                  saveDraftStorage();
-                  renderSummaryOnly();
-                });
-                eqGrid.appendChild(inp);
-              }
-              uCard.appendChild(eqGrid);
-            }
-
-            panel.appendChild(uCard);
-          });
-
-          const addUnitBtn = document.createElement('button');
-          addUnitBtn.type = 'button';
-          addUnitBtn.className = 'btn-add-unit';
-          addUnitBtn.textContent = item.hasEquip
-            ? '＋ 再加一台（不同廠牌／型號／控制器）'
-            : '＋ 再加一筆相同項目（獨立列）';
-          addUnitBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            units.push({ enabled: true, brand: '', model: '', ctrl: '' });
+          main.addEventListener('click', () => {
+            if (isOn) units.forEach((u) => setUnitState(u, 'NO'));
+            else setUnitState(units[0], item.onValue);
             saveDraftStorage();
             renderStreamAndSummary();
-            showToast(`已新增第 ${units.filter((x) => x.enabled).length} 台`);
           });
-          panel.appendChild(addUnitBtn);
-          row.appendChild(panel);
+
+          row.appendChild(main);
+
+          if (isYes && item.onValue === 'YES') {
+            const panel = document.createElement('div');
+            panel.className = 'units-panel';
+
+            units.forEach((u, idx) => {
+              if (getUnitState(u, item) === 'NO' && units.length > 1) return;
+              const uCard = document.createElement('div');
+              uCard.className = 'unit-card' + (item.hasEquip ? '' : ' simple-unit');
+
+              const uHead = document.createElement('div');
+              uHead.className = 'unit-head';
+              const titleStr = item.hasEquip ? `第 ${idx + 1} 台設備資訊` : `第 ${idx + 1} 筆（獨立計價列）`;
+              uHead.innerHTML = `<span>${titleStr}</span>`;
+
+              if (units.length > 1) {
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'btn-del-unit';
+                delBtn.textContent = '移除這台';
+                delBtn.addEventListener('click', (e) => {
+                  e.stopPropagation();
+                  units.splice(idx, 1);
+                  if (units.length === 0) units.push({ state: 'NO', enabled: false, brand: '', model: '', ctrl: '' });
+                  saveDraftStorage();
+                  renderStreamAndSummary();
+                });
+                uHead.appendChild(delBtn);
+              }
+              uCard.appendChild(uHead);
+
+              if (item.hasEquip || units.length > 1) {
+                const eqGrid = document.createElement('div');
+                eqGrid.className = 'equip-grid';
+                for (const [k, ph] of [['brand', '設備廠牌'], ['model', '機台型號'], ['ctrl', '控制器']]) {
+                  const inp = document.createElement('input');
+                  inp.type = 'text';
+                  inp.placeholder = ph;
+                  inp.value = u[k] || '';
+                  inp.addEventListener('click', (e) => e.stopPropagation());
+                  inp.addEventListener('input', (e) => {
+                    u[k] = e.target.value;
+                    saveDraftStorage();
+                    renderSummaryOnly();
+                  });
+                  eqGrid.appendChild(inp);
+                }
+                uCard.appendChild(eqGrid);
+              }
+
+              panel.appendChild(uCard);
+            });
+
+            const addUnitBtn = document.createElement('button');
+            addUnitBtn.type = 'button';
+            addUnitBtn.className = 'btn-add-unit';
+            addUnitBtn.textContent = item.hasEquip
+              ? '＋ 再加一台（不同廠牌／型號／控制器）'
+              : '＋ 再加一筆相同項目（獨立列）';
+            addUnitBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              units.push({ state: 'YES', enabled: true, brand: '', model: '', ctrl: '' });
+              saveDraftStorage();
+              renderStreamAndSummary();
+              showToast(`已新增第 ${units.filter((x) => getUnitState(x, item) === 'YES').length} 台`);
+            });
+            panel.appendChild(addUnitBtn);
+            row.appendChild(panel);
+          }
         }
 
         itemsContainer.appendChild(row);
@@ -588,7 +710,9 @@
         const eq = (p.brand || p.model || p.ctrl)
           ? `<div class="prev-eq">└ 廠牌：${escapeHtml(p.brand || '-')} / 型號：${escapeHtml(p.model || '-')} / 控制器：${escapeHtml(p.ctrl || '-')}</div>`
           : '';
-        const pTxt = p.subTotal > 0 ? ` — <strong>${formatMoney(p.subTotal)}</strong>` : ` (${p.status})`;
+        const pTxt = p.subTotal > 0
+          ? ` — <strong>${formatMoney(p.subTotal)}</strong>`
+          : ` <span class="muted">(${p.status === 'KEEP' ? 'KEEP 保留不計價' : p.status})</span>`;
         lines.push(`<div class="prev-line">${no++}. ${escapeHtml(p.name)}${pTxt}${eq}</div>`);
       }
       for (const ci of draft.customItems) {
@@ -718,7 +842,9 @@
     }
     for (const p of (rec.picked || [])) {
       if (!Array.isArray(fresh.selections[p.code])) fresh.selections[p.code] = [];
+      const st = (p.status === 'KEEP' || p.status === 'YES') ? p.status : 'YES';
       fresh.selections[p.code].push({
+        state: st,
         enabled: true,
         brand: p.brand || '',
         model: p.model || '',
@@ -776,7 +902,8 @@
 
       const equipLines = (rec.picked || []).map((p) => {
         const eq = (p.brand || p.model || p.ctrl) ? `（${[p.brand, p.model, p.ctrl].filter(Boolean).join(' / ')}）` : '';
-        return `• ${p.name}${eq}`;
+        const stTag = p.status === 'KEEP' ? ' [KEEP]' : '';
+        return `• ${p.name}${stTag}${eq}`;
       });
       const previewStr = equipLines.slice(0, 6).join('\n') + (equipLines.length > 6 ? `\n…等共 ${equipLines.length} 項` : '');
 
@@ -932,7 +1059,6 @@
       btn.addEventListener('click', () => switchView(btn.dataset.view));
     });
 
-    // 價目表匯入（首次卡片 + 設定頁更新）
     ['inputCatalogFirst', 'inputCatalogUpdate'].forEach((id) => {
       $(id).addEventListener('change', (e) => {
         handleCatalogFileImport(e.target.files[0]);
@@ -943,7 +1069,7 @@
     $('btnClearCatalog').addEventListener('click', () => {
       if (!hasCatalogLoaded()) { showToast('目前已經是空白空殼狀態'); return; }
       if (confirm('確定要清除這支手機上的價目表嗎？（您的歷史客戶紀錄會保留，之後可再重新匯入價目檔）')) {
-        catalog = { items: [], packages: [], quotePrefix: 'QU-', updatedAt: null };
+        catalog = { items: [], packages: [], trainingPresets: [], quotePrefix: 'QU-', updatedAt: null };
         orderedGroups = [];
         try { localStorage.removeItem(CATALOG_KEY); } catch (_) {}
         renderCatalogStatus();

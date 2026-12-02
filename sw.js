@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mobile-quote-shell-v2';
+const CACHE_NAME = 'mobile-quote-shell-v3';
 const ASSETS = [
   './',
   './index.html',
