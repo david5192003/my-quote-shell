@@ -1,0 +1,19 @@
+{
+  "name": "隨身報價助手",
+  "short_name": "報價助手",
+  "description": "純本機離線隨身報價試算與客戶紀錄工具",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F3F6FA",
+  "theme_color": "#0F3D5E",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

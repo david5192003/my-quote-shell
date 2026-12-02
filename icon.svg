@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F3D5E"/>
+      <stop offset="100%" stop-color="#1E6FA8"/>
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="42" fill="url(#g)"/>
+  <rect x="26" y="26" width="140" height="140" rx="26" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="4"/>
+  <text x="96" y="104" text-anchor="middle" fill="#FFFFFF" font-family="Microsoft JhengHei, sans-serif" font-size="50" font-weight="800">報價</text>
+  <text x="96" y="142" text-anchor="middle" fill="#BAE6FD" font-family="Microsoft JhengHei, sans-serif" font-size="22" font-weight="700">隨身助手</text>
+</svg>

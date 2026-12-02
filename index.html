@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <meta name="theme-color" content="#0F3D5E" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="報價助手" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <title>隨身報價助手</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 頂部狀態列 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">報價</span>
+        <div>
+          <h1>隨身報價助手</h1>
+          <div class="status-line">
+            <span id="netDot" class="dot online"></span>
+            <span id="netText">已連線 · 離線一樣可用</span>
+          </div>
+        </div>
+      </div>
+      <div class="top-right">
+        <button type="button" id="btnNewQuote" class="btn-top">＋ 開新報價</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 畫面一：一條龍快速報價 -->
+  <main id="viewQuote" class="view active">
+    <div class="container">
+      <!-- 尚未匯入價目檔時的首次引導卡（空殼保護） -->
+      <section id="emptyShellCard" class="card empty-shell-card" hidden>
+        <div class="shell-icon">🔒</div>
+        <h2>尚未載入商品與價格資料</h2>
+        <p class="muted" style="margin:6px 0 14px;font-size:13.5px;">
+          為保護公司報價機密，本網頁為<strong>完全空白的空殼程式</strong>，不含任何商品名稱或金額。<br/>
+          請匯入您從電腦 Excel 產出的價目檔（<code>.json</code>），資料只會存在您這支手機本機，匯入一次後即可完全離線使用！
+        </p>
+        <label class="btn-primary-lg file-btn-label">
+          📂 選擇價目檔匯入（.json）
+          <input id="inputCatalogFirst" type="file" accept=".json,application/json" hidden />
+        </label>
+      </section>
+
+      <!-- 已載入價目檔後的完整報價主體 -->
+      <div id="quoteWorkspace">
+        <div id="editingBanner" class="editing-banner" hidden>
+          <span id="editingBannerText">正在編輯舊紀錄</span>
+          <button type="button" id="btnExitEdit" class="btn-mini-white">改開新單</button>
+        </div>
+
+        <!-- 1. 客戶資訊區 -->
+        <section class="card">
+          <div class="section-head">
+            <h2>👤 客戶與單號資訊</h2>
+            <button type="button" id="btnToggleClientExtra" class="btn-link">展開更多欄位 ▾</button>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="fClientName">客戶公司名稱</label>
+              <input id="fClientName" type="text" placeholder="請輸入客戶公司名稱" />
+            </div>
+            <div class="field">
+              <label for="fContactName">聯絡人</label>
+              <div class="inline-group">
+                <input id="fContactName" type="text" placeholder="姓氏或全名" />
+                <div class="seg-control">
+                  <button type="button" class="seg-btn active" data-gender="先生">先生</button>
+                  <button type="button" class="seg-btn" data-gender="女士">女士</button>
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="fQuoteNo">報價單號</label>
+              <input id="fQuoteNo" type="text" placeholder="請輸入報價單號" />
+            </div>
+            <div class="field">
+              <label for="fDate">報價日期</label>
+              <input id="fDate" type="date" />
+            </div>
+          </div>
+
+          <div id="clientExtra" class="form-grid extra-fields" hidden>
+            <div class="field">
+              <label for="fClientTel">客戶電話</label>
+              <input id="fClientTel" type="tel" placeholder="請輸入電話" />
+            </div>
+            <div class="field">
+              <label for="fCustomerEmail">聯絡 Email</label>
+              <input id="fCustomerEmail" type="email" placeholder="請輸入電子信箱" />
+            </div>
+            <div class="field full">
+              <label for="fClientAdd">客戶聯絡地址</label>
+              <input id="fClientAdd" type="text" placeholder="請輸入公司地址" />
+            </div>
+            <div class="field full">
+              <label for="fQuoteName">報價項目名稱</label>
+              <input id="fQuoteName" type="text" placeholder="請輸入報價項目名稱" />
+            </div>
+          </div>
+
+          <div class="field full" style="margin-top:10px;">
+            <label for="fMemo">現場備忘錄（客戶需求、交期或提醒事項）</label>
+            <input id="fMemo" type="text" placeholder="記錄客戶需求或後續提醒事項" />
+          </div>
+        </section>
+
+        <!-- 2. 快捷套餐列 -->
+        <section class="card" id="packageSection">
+          <div class="section-head">
+            <h2>⚡ 快捷套餐（一鍵起手）</h2>
+            <span class="muted small">點完可直接往下滑微調</span>
+          </div>
+          <div id="packageGrid" class="pkg-grid"></div>
+        </section>
+
+        <!-- 3. 快速搜尋與分類跳轉 -->
+        <div class="sticky-filter">
+          <div class="search-row">
+            <input id="searchInput" type="search" placeholder="快速篩選項目（留空即顯示完整一條龍清單）..." />
+            <button type="button" id="btnOnlySelected" class="btn-filter-toggle">只看已選</button>
+          </div>
+          <div id="jumpBar" class="jump-bar"></div>
+        </div>
+
+        <!-- 4. 一條龍下滑勾選清單 -->
+        <div id="streamList" class="stream-list"></div>
+
+        <!-- 5. 自訂補充項目 -->
+        <section class="card">
+          <div class="section-head">
+            <h2>➕ 自訂補充項目（選填）</h2>
+            <button type="button" id="btnAddCustom" class="btn-add-small">＋ 新增一筆</button>
+          </div>
+          <p class="muted small" style="margin:0 0 8px;">現場有表單外的臨時加項或特殊備註費用可記在這裡。</p>
+          <div id="customItemsWrap" class="custom-wrap"></div>
+        </section>
+
+        <!-- 6. 滑到底部：完整報價總覽與操作按鈕 -->
+        <section class="card summary-card" id="bottomSummary">
+          <div class="section-head">
+            <h2>💰 報價試算總覽</h2>
+            <span id="summaryItemCount" class="pill-count">已選 0 項</span>
+          </div>
+
+          <div id="selectedPreviewList" class="selected-preview"></div>
+
+          <div class="price-breakdown">
+            <div class="price-row">
+              <span>軟體金額（未稅）小計</span>
+              <strong id="sumSoftware">NT$0</strong>
+            </div>
+            <div class="price-row">
+              <span>教育訓練及技術服務（未稅）小計</span>
+              <strong id="sumService">NT$0</strong>
+            </div>
+            <div class="price-row" id="rowCustomTotal" hidden>
+              <span>自訂補充項目小計</span>
+              <strong id="sumCustom">NT$0</strong>
+            </div>
+            <div class="price-row grand">
+              <span>總價（未稅）</span>
+              <strong id="sumGrand">NT$0</strong>
+            </div>
+            <div class="price-row tax">
+              <span>含稅參考價（+5%）</span>
+              <strong id="sumTax">NT$0</strong>
+            </div>
+          </div>
+
+          <div class="summary-actions">
+            <button type="button" id="btnSaveRecord" class="btn-primary-lg">💾 儲存客戶報價紀錄</button>
+            <div class="summary-sub-actions">
+              <button type="button" id="btnCopyLine" class="btn-outline">📋 複製摘要丟 LINE</button>
+              <button type="button" id="btnExportExcelNow" class="btn-outline-blue">📤 匯出給電腦 Excel</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- 畫面二：客戶報價歷史紀錄 -->
+  <main id="viewHistory" class="view">
+    <div class="container">
+      <section class="card">
+        <div class="section-head">
+          <h2>📂 客戶報價紀錄清單</h2>
+          <button type="button" id="btnSyncAllCloud" class="btn-cloud-sm">☁️ 全部同步雲端</button>
+        </div>
+        <div class="search-row" style="margin-bottom:0;">
+          <input id="historySearch" type="search" placeholder="搜尋客戶公司、聯絡人、單號、機台廠牌..." />
+        </div>
+      </section>
+      <div id="historyList" class="history-list"></div>
+    </div>
+  </main>
+
+  <!-- 畫面三：價目表與雲端設定 -->
+  <main id="viewSettings" class="view">
+    <div class="container">
+      <!-- 本機價目表管理（空殼版核心） -->
+      <section class="card" style="border:1.5px solid #93C5FD;">
+        <div class="section-head">
+          <h2>📦 本機價目表管理（零外洩保護）</h2>
+        </div>
+        <div id="catalogStatusBox" class="catalog-status-box">尚未載入價目表</div>
+        <p class="muted small" style="margin:8px 0 10px;">
+          商品名稱、價格與快捷套餐只存在您的手機本機中，不會放在網路上。日後調價或新增項目，只要在電腦 Excel 按「匯出手機價目檔」傳到手機再點下方更新即可（舊客戶報價紀錄會完整保留）。
+        </p>
+        <div class="settings-btn-row">
+          <label class="btn-primary-sm file-btn-inline">
+            🔄 匯入／更新價目表（.json）
+            <input id="inputCatalogUpdate" type="file" accept=".json,application/json" hidden />
+          </label>
+          <button type="button" id="btnClearCatalog" class="btn-danger-sm">清除本機價目表</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>☁️ Google 雲端硬碟自動備份設定</h2>
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">
+          平常沒網路時，所有報價紀錄都會安全存在手機裡。設定好您的專屬雲端接收網址後，有網路時按「同步雲端」，紀錄就會自動寫進您 Google 雲端硬碟的試算表！
+        </p>
+        <div class="field">
+          <label for="fCloudUrl">Google 雲端同步網址（Apps Script 網頁應用程式網址）</label>
+          <input id="fCloudUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+        </div>
+        <div class="settings-btn-row">
+          <button type="button" id="btnSaveCloudUrl" class="btn-primary-sm">儲存設定</button>
+          <button type="button" id="btnTestCloud" class="btn-outline-sm">測試雲端連線</button>
+        </div>
+        <div id="cloudTestMsg" class="small muted" style="margin-top:8px;"></div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>💾 歷史紀錄備份與還原</h2>
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">換手機或想手動備份全部歷史紀錄時，可一次匯出或匯入。</p>
+        <div class="settings-btn-row">
+          <button type="button" id="btnBackupAll" class="btn-outline-sm">匯出全部紀錄備份</button>
+          <label class="btn-outline-sm file-btn-inline">
+            還原備份檔
+            <input id="inputRestoreBackup" type="file" accept=".json" hidden />
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>📱 如何加到安卓手機桌面（離線也能用）</h2>
+        </div>
+        <ol class="guide-list">
+          <li>用安卓手機的 <strong>Chrome</strong> 打開這個網址。</li>
+          <li>點右上角「<strong>⋮</strong>」→ 選「<strong>安裝應用程式</strong>」或「<strong>加到主畫面</strong>」。</li>
+          <li>開啟後先匯入一次電腦產出的價目檔（<code>.json</code>）；之後就算進工廠沒網路，一樣秒開選配、算總價、存客戶紀錄！</li>
+        </ol>
+      </section>
+    </div>
+  </main>
+
+  <!-- 浮動即時報價條 -->
+  <div id="priceFloatBar" class="float-bar">
+    <div class="float-inner">
+      <div class="float-info" id="btnJumpBottom" title="跳到最下方總覽">
+        <span class="float-meta" id="floatMeta">已選 0 項 · 點我看明細</span>
+        <span class="float-total" id="floatTotal">NT$0</span>
+      </div>
+      <button type="button" id="btnFloatSave" class="btn-float-save">💾 儲存紀錄</button>
+    </div>
+  </div>
+
+  <!-- 底部 APP 導覽列 -->
+  <nav class="tabbar">
+    <button type="button" class="nav-btn active" data-view="viewQuote">
+      <span class="nav-ico">📝</span>
+      <span>快速報價</span>
+    </button>
+    <button type="button" class="nav-btn" data-view="viewHistory">
+      <span class="nav-ico">📂</span>
+      <span>客戶紀錄 <em id="navHistoryCount" class="nav-badge" hidden>0</em></span>
+    </button>
+    <button type="button" class="nav-btn" data-view="viewSettings">
+      <span class="nav-ico">⚙️</span>
+      <span>價目與設定</span>
+    </button>
+  </nav>
+
+  <!-- 匯出給電腦 Excel 彈窗 -->
+  <div id="exportModal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>📤 匯出給電腦 Excel 出正式報價單</h3>
+        <button type="button" id="btnCloseExport" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="small" style="margin:0 0 10px;">
+          選擇以下任一種方式傳到電腦，再點 Excel 裡的「<strong>匯入手機報價紀錄</strong>」按鍵即可自動帶入全部項目與多台設備資料：
+        </p>
+        <div class="dl-stack">
+          <button type="button" id="btnDownloadExcelTxt" class="btn-primary-lg">📄 下載電腦匯入檔（.txt，可傳 LINE 給自己）</button>
+          <button type="button" id="btnCopyExcelCode" class="btn-outline-blue" style="height:44px;">📋 一鍵複製匯入碼（貼到電腦剪貼簿直接匯入）</button>
+        </div>
+        <textarea id="exportCodePreview" class="code-preview" readonly></textarea>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
